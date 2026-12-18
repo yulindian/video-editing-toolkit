@@ -20,13 +20,53 @@ def plate(path, size):
         return np.asarray(ImageOps.fit(ImageOps.exif_transpose(im).convert("RGB"), size, Image.Resampling.LANCZOS))
 
 
-def render(config, out, plan):
-    data = json.loads(config.read_text(encoding="utf-8-sig"),parse_float=str)
+# Coordinates measured on the 16:9 plates. Re-estimate after substantial cropping.
+PRESETS = {
+    "01": ("暖木书房", .38, [[.977,.35,.06,.59],[.045,.706,.91,.52]]),
+    "02": ("窗边客厅", .04, [[.934,.31,-.12,.96]]),
+    "04": ("科技工作室", -.19, [[.774,.394,.86,.86],[.078,.51,-.96,.72],[.978,.18,-.65,.39]]),
+    "06": ("日光浅木工作区", .02, [[.167,.32,-.11,.94],[.962,.48,-.68,.31]]),
+    "07": ("黑胶影音角", .31, [[.945,.464,.84,.82],[.267,.54,.98,.55]]),
+    "10": ("森林屏与绿植", .57, [[.48,.535,.95,.72],[.196,.232,.78,.56],[.71,.422,-.12,.31]]),
+}
+ASSETS = Path(__file__).resolve().parents[1]/"assets"/"backgrounds"
+
+
+def resolve_plate(data, folder, name, size):
+    key = str(name)
+    if not key.startswith("builtin:"):
+        return (folder/data["images"][key]).resolve(strict=True), {}
+    number = key.split(":", 1)[1].zfill(2)
+    require(number in PRESETS, "可用内置编号 " + ", ".join(PRESETS))
+    title, ambient, sources = PRESETS[number]
+    path = ASSETS/(number+".webp")
+    require(path.is_file(), f"缺少内置背景 {path}")
+    w, h = size
+    calibrated = abs(w/h-16/9) < .01
+    print(number, title, "16:9" if calibrated else "按裁切重新估光")
+    return path, ({"ambient": ambient, "sources": sources} if calibrated else {})
+
+
+def demo(numbers, interval):
+    step = Fraction(interval)
+    require(step > 0, "切换间隔必须大于 0")
+    ids = [str(n).zfill(2) for n in (numbers or PRESETS)]
+    require(all(i in PRESETS for i in ids), "可用内置编号 " + ", ".join(PRESETS))
+    return [[str(i*step), "builtin:"+key] for i, key in enumerate(ids)]
+
+
+def render(config, out, plan, presets=None, interval="3"):
+    if presets is None:
+        data = json.loads(config.read_text(encoding="utf-8-sig"),parse_float=str)
+    else:
+        data = {"video": config.name, "cuts": demo(presets, interval)}
     src = (config.parent/data["video"]).resolve(strict=True)
     streams = json.loads(sp.check_output(["ffprobe","-v","error","-show_streams","-of","json",str(src)]))["streams"]
     v = next(s for s in streams if s["codec_type"]=="video")
     fps = Fraction(data.get("fps",v["avg_frame_rate"]))
     require(0 < fps <= 240, "请指定有效帧率 fps")
+    if presets is not None and "duration" in v:
+        data["cuts"] = [(t, k) for t, k in data["cuts"] if Fraction(t) < Fraction(v["duration"])]
     w,h = v["width"],v["height"]
     if any(int(x.get("rotation",0))%180 for x in v.get("side_data_list",[])):
         w,h = h,w
@@ -54,10 +94,10 @@ def render(config, out, plan):
         if name=="original":
             cues[n]=None
             continue
-        path = (config.parent/data["images"][str(name)]).resolve(strict=True)
+        path, defaults = resolve_plate(data, config.parent, name, (w,h))
         if path not in analyzed:
             analyzed[path] = estimate(plate(path, (w, h)))
-        profile = dict(analyzed[path])
+        profile = {**analyzed[path], **defaults}
         settings = overrides.get(str(name), {})
         if "sources" in settings:
             profile["sources"] = [list(map(float, row)) for row in settings["sources"]]
@@ -150,5 +190,8 @@ if __name__=="__main__":
     ap.add_argument("config",type=Path)
     ap.add_argument("out",type=Path,nargs="?")
     ap.add_argument("--plan",action="store_true")
+    ap.add_argument("--presets", nargs="*", metavar="ID",
+                    help="直接输入视频，依次使用内置编号。省略编号时使用全部背景")
+    ap.add_argument("--interval", default="3", help="内置背景切换间隔（秒）")
     args=ap.parse_args()
-    render(args.config.resolve(),args.out,args.plan)
+    render(args.config.resolve(),args.out,args.plan,args.presets,args.interval)
