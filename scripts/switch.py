@@ -4,13 +4,12 @@ from pathlib import Path
 from contextlib import ExitStack
 import cv2
 from lighting import Lighting, estimate
+from media import FF, Media, check_output, read_job
 import numpy as np
 from PIL import Image, ImageOps
 
 MODEL = Path.home()/".cache/video-editing-toolkit/rvm.onnx"
 SHA = "88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828"
-FF = ["ffmpeg","-v","error","-nostdin","-n"]
-
 def require(ok, msg):
     if not ok:
         raise SystemExit(msg)
@@ -55,23 +54,15 @@ def demo(numbers, interval):
     return [[str(i*step), "builtin:"+key] for i, key in enumerate(ids)]
 
 
-def render(config, out, plan, presets=None, interval="3"):
+def render(config, out, plan, presets=None, interval="3", *, job=None):
     if presets is None:
-        data = json.loads(config.read_text(encoding="utf-8-sig"),parse_float=str)
+        data = job if job is not None else read_job(config, "cuts")
     else:
         data = {"video": config.name, "cuts": demo(presets, interval)}
-    src = (config.parent/data["video"]).resolve(strict=True)
-    streams = json.loads(sp.check_output(["ffprobe","-v","error","-show_streams","-of","json",str(src)]))["streams"]
-    v = next(s for s in streams if s["codec_type"]=="video")
-    fps = Fraction(data.get("fps",v["avg_frame_rate"]))
-    require(0 < fps <= 240, "请指定有效帧率 fps")
-    if presets is not None and "duration" in v:
-        data["cuts"] = [(t, k) for t, k in data["cuts"] if Fraction(t) < Fraction(v["duration"])]
-    w,h = v["width"],v["height"]
-    if any(int(x.get("rotation",0))%180 for x in v.get("side_data_list",[])):
-        w,h = h,w
-    w,h = w+w%2,h+h%2
-    require(v.get("color_transfer") not in ("smpte2084","arib-std-b67"),"HDR 请先转 SDR 工作副本")
+    media = Media.open(config.parent, data)
+    src, w, h, fps = media.src, media.w, media.h, media.fps
+    if presets is not None and media.end is not None:
+        data["cuts"] = [(t, k) for t, k in data["cuts"] if Fraction(t) < media.end]
     duration = data.get("duration")
     limit = []
     if duration is not None:
@@ -84,13 +75,7 @@ def render(config, out, plan, presets=None, interval="3"):
     profiles = {}
     analyzed = {}
     cues = {}
-    for sec,name in data["cuts"]:
-        t = Fraction(sec)
-        n = -(-(t*fps).numerator//(t*fps).denominator)
-        require(t>=0 and n not in cues, f"时间为负或同帧冲突 {sec}")
-        if "duration" in v:
-            require(t<Fraction(v["duration"]), f"切点超出视频 {sec}")
-        require(duration is None or t<Fraction(duration),"切点超出样片")
+    for n, sec, name in media.timeline(data["cuts"]):
         if name=="original":
             cues[n]=None
             continue
@@ -112,7 +97,7 @@ def render(config, out, plan, presets=None, interval="3"):
     print(w,h,fps,[(n,round(float(n/fps),5),str(cues[n])) for n in sorted(cues)])
     if plan:
         return
-    require(out and out.suffix.lower()==".mp4" and not out.exists(),"请提供未占用的 MP4 输出路径")
+    check_output(out)
     with src.open("rb") as f:
         key = hashlib.file_digest(f,"sha256").hexdigest()[:20]
     len_suffix = "-"+str(float(duration)) if duration is not None else ""
@@ -131,10 +116,7 @@ def render(config, out, plan, presets=None, interval="3"):
     part = out.with_name(tmp+".mp4")
     maskpart = cache.with_name(tmp+".mkv")
     raw = ["-f","rawvideo","-s",f"{w}x{h}","-r",str(fps),"-pix_fmt"]
-    audio = next((s for s in streams if s["codec_type"]=="audio"),{})
-    offset = float(audio.get("start_time",0))-float(v.get("start_time",0))
-    encode = FF+raw+["rgb24","-i","-","-itsoffset",str(offset),"-i",str(src),"-map","0:v","-map","1:a:0?",
-                     "-c:a","copy" if audio.get("codec_name")=="aac" else "aac","-c:v","libx264","-crf","17","-pix_fmt","yuv420p","-movflags","+faststart"]+limit+[str(part)]
+    encode = media.encoder(17)+limit+[str(part)]
     decode = FF+["-i",str(src),"-map","0:v:0"]+limit+["-vf",f"setpts=PTS-STARTPTS,fps={fps},scale={w}:{h}","-pix_fmt","rgb24","-f","rawvideo","-"]
     try:
         with ExitStack() as stack:
@@ -177,6 +159,7 @@ def render(config, out, plan, presets=None, interval="3"):
             else:
                 mask.stdin.close()
             require(all(p.wait()==0 for p in (dec,mask,enc)) and count>max(cues),"处理失败或末尾切点没有对应画面")
+        media.verify(part, count)
         if not reuse:
             maskpart.rename(cache)
         part.rename(out)
@@ -194,4 +177,7 @@ if __name__=="__main__":
                     help="直接输入视频，依次使用内置编号。省略编号时使用全部背景")
     ap.add_argument("--interval", default="3", help="内置背景切换间隔（秒）")
     args=ap.parse_args()
-    render(args.config.resolve(),args.out,args.plan,args.presets,args.interval)
+    try:
+        render(args.config.resolve(),args.out,args.plan,args.presets,args.interval)
+    except (ValueError, OSError, KeyError, TypeError, ArithmeticError, sp.CalledProcessError) as exc:
+        ap.error(str(exc))

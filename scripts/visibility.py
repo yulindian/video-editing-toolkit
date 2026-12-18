@@ -1,10 +1,7 @@
 """Timed local visibility changes on locked-off SDR footage."""
 import argparse
-import json
-import math
 import subprocess as sp
 import tempfile
-from fractions import Fraction
 from pathlib import Path
 
 import cv2
@@ -12,13 +9,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from replacement import Tracker, compose
-
-FF = ["ffmpeg", "-v", "error", "-nostdin", "-n"]
-
-
-def check(ok, message):
-    if not ok:
-        raise ValueError(message)
+from media import FF, Media, check, check_output, read_job
 
 
 def region(data, w, h):
@@ -43,31 +34,16 @@ def region(data, w, h):
     return roi, alpha[roi].copy()
 
 
-def render(config, out=None, plan=False):
-    data = json.loads(config.read_text(encoding="utf-8-sig"), parse_float=str)
-    src = (config.parent / data["video"]).resolve(strict=True)
-    streams = json.loads(sp.check_output([
-        "ffprobe", "-v", "error", "-show_streams", "-of", "json", str(src)]))["streams"]
-    video = next(s for s in streams if s["codec_type"] == "video")
-    audio = next((s for s in streams if s["codec_type"] == "audio"), {})
-    check(video.get("color_transfer") not in ("smpte2084", "arib-std-b67"), "Convert HDR to SDR first")
-    fps = Fraction(data.get("fps", video["avg_frame_rate"]))
-    check(0 < fps <= 240, "Invalid fps")
-    w, h = video["width"], video["height"]
-    if any(int(meta.get("rotation", 0)) % 180 for meta in video.get("side_data_list", [])):
-        w, h = h, w
-    w, h = w+w%2, h+h%2
+def render(config, out=None, plan=False, *, job=None):
+    data = job if job is not None else read_job(config, "events")
+    media = Media.open(config.parent, data)
+    src, w, h, fps = media.src, media.w, media.h, media.fps
+    timeline = media.timeline(data["events"])
     roi, alpha = region(data, w, h)
     decode = FF + ["-i", str(src), "-map", "0:v:0"]
     filters = f"setpts=PTS-STARTPTS,fps={fps},scale={w}:{h}"
     raw = ["-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
     size = w*h*3
-
-    def frame_number(sec):
-        t = Fraction(sec)
-        check(t >= 0 and ("duration" not in video or t < Fraction(video["duration"])),
-              f"Time outside video: {t}")
-        return math.ceil(t * fps)
 
     def reference(value, full=False):
         if isinstance(value, dict):
@@ -75,7 +51,7 @@ def render(config, out=None, plan=False):
                 plate = ImageOps.exif_transpose(im).convert("RGB")
                 check(plate.size == (w, h), f"Expected {w}x{h} aligned image")
                 return np.asarray(plate)[roi].copy()
-        n = frame_number(value)
+        n = media.frame(value)
         buf = sp.check_output(decode + ["-vf", filters + f",select=eq(n\\,{n})",
                                         "-frames:v", "1"] + raw)
         check(len(buf) == size, f"No reference frame at {value}")
@@ -86,10 +62,7 @@ def render(config, out=None, plan=False):
     cues = {}
     tracker = None
     masks = {}
-    for sec, state in data["events"]:
-        n = frame_number(sec)
-        check(n not in cues, "Events collide on the same frame")
-        check(state in ("hide", "show", "original", "replace"), f"Unknown state: {state}")
+    for n, sec, state in timeline:
         if state == "replace":
             spec = data["replacement"]
             plates[n], masks[n] = compose(reference(sec, full=True), roi, reference(data["empty"]),
@@ -107,12 +80,8 @@ def render(config, out=None, plan=False):
     print(w, h, fps, "frame events", sorted(cues.items()))
     if plan:
         return
-    check(out and out.suffix.lower() == ".mp4" and not out.exists(), "Choose a new MP4 path")
-    offset = float(audio.get("start_time", 0)) - float(video.get("start_time", 0))
-    encode = FF + ["-f", "rawvideo", "-s", f"{w}x{h}", "-r", str(fps), "-pix_fmt", "rgb24",
-                   "-i", "-", "-itsoffset", str(offset), "-i", str(src), "-map", "0:v", "-map",
-                   "1:a:0?", "-c:a", "copy" if audio.get("codec_name") == "aac" else "aac",
-                   "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+    check_output(out)
+    encode = media.encoder(16)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         part = Path(tmp) / "output.mp4"
         with sp.Popen(decode + ["-vf", filters] + raw, stdout=sp.PIPE) as dec, \
@@ -141,6 +110,7 @@ def render(config, out=None, plan=False):
                 for proc in (dec, enc):
                     if proc.poll() is None:
                         proc.kill()
+        media.verify(part, count)
         part.rename(out)
         print(count, "frames", out)
 
@@ -153,5 +123,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         render(args.config.resolve(), args.out, args.plan)
-    except (ValueError, OSError, KeyError, sp.CalledProcessError) as exc:
+    except (ValueError, OSError, KeyError, TypeError, ArithmeticError, sp.CalledProcessError) as exc:
         parser.error(str(exc))

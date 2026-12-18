@@ -33,6 +33,19 @@ python scripts/fetch_model.py
 
 > 用 $video-editing-toolkit 让桌上的杯子在第 5 秒消失，7 秒恢复。
 
+## 统一命令入口
+
+从仓库目录运行。只做局部显隐或替换时用 doctor 检查基础环境。换背景时再用 doctor --background 检查模型、编码器和内置背景。检查命令不会下载模型。
+
+~~~sh
+python scripts/toolkit.py doctor
+python scripts/toolkit.py doctor --background
+python scripts/toolkit.py plan job.json
+python scripts/toolkit.py render job.json output.mp4
+~~~
+
+job.json 使用下方任一功能的配置示例，素材路径相对配置文件。cuts 进入背景流程，events 进入局部编辑流程。两者同时出现时会提示分步处理。plan 检查配置、切点和参考素材，不生成成片。render 在临时文件上核对输出尺寸、帧数、时长和音轨，再交付新文件。复杂遮挡、光影和同步效果还需看片确认。原有 switch.py、visibility.py 和 --presets 仍可使用。
+
 ## 1. 换背景
 
 ### 内置背景
@@ -169,6 +182,13 @@ python scripts/visibility.py replace.json replaced.mp4
 - **自动光影**。每个 replace 切点先对照空景寻找原投影，找不到可靠方向时参考画面亮区。再调节受光面和背光面，模拟环境反光、底部接触阴影和背向主光的投影。--plan 输出估计方向，横向正值向右，纵向正值向下。反光或深色物品可能干扰判断，可在 replacement 中加入 "light": [0.85,0.15] 指定画面右上方光源。
 - **镜头移动**。固定机位保持 track 为 false。轻微平移、旋转或缩放时可设为 true，按首帧选区中的特征跟踪物品和阴影。此时建议用 "empty": {"image":"clean.png"} 提供与替换首帧严格对齐的等尺寸空景。每次跟踪一个替换区间。
 - **适用范围**。这是二维近似，适合光线稳定、物品静置在平面上的镜头。大幅视角变化、手部遮挡、强反光或灯光变化需要分段或单独处理。脚本不会自动生成商品素材或重建被遮挡的桌面。
+
+## 开发与验证
+
+- SKILL.md 负责选择流程和交付检查，references 目录存放三种操作的规则和例子。
+- scripts/toolkit.py 负责命令分发，scripts/media.py 共用配置解析、探测、切点换算、编码参数和导出检查。
+- switch.py 与 lighting.py 处理人像，visibility.py 与 replacement.py 处理局部合成。
+- 运行 python -m unittest discover -s tests -v。自动测试使用合成素材，需要 FFmpeg 和 ffprobe，无需下载人像模型。改动抠图流程时，还应使用本机样片实测首次渲染和缓存复用。
 
 ## 许可和依赖
 
