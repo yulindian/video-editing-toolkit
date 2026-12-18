@@ -1,4 +1,4 @@
-"""Timed local visibility changes on locked-off SDR footage."""
+"""Timed local editing of SDR footage."""
 import argparse
 import subprocess as sp
 import tempfile
@@ -8,8 +8,20 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-from replacement import Tracker, Overlay, compose
+from replacement import Tracker, compose, prepare_object
 from media import FF, Media, check, check_output, read_job
+
+
+class FixedPatch:
+    """Apply a static reference frame or a stationary replacement."""
+    def __init__(self, roi, mask, plate):
+        self.roi = roi
+        self.mask = mask
+        self.plate = plate
+
+    def apply(self, frame):
+        frame[self.roi] = cv2.blendLinear(self.plate, frame[self.roi], self.mask, 1-self.mask)
+        return frame
 
 
 def region(data, w, h):
@@ -58,30 +70,37 @@ def render(config, out=None, plan=False, *, job=None):
         frame = np.frombuffer(buf, np.uint8).reshape(h, w, 3)
         return frame if full else frame[roi].copy()
 
-    plates = {"original": None}
-    cues = {}
-    tracker = None
-    masks = {}
-    for n, sec, state in timeline:
-        if state == "insert":
-            plates[n] = compose(reference(sec, full=True), roi, None, alpha,
-                                data["insertion"], config.parent)
-        elif state == "replace":
-            spec = data["replacement"]
-            plates[n], masks[n] = compose(reference(sec, full=True), roi, reference(data["empty"]),
-                                alpha, spec, config.parent)
-            if spec.get("track", False):
-                if tracker is not None:
-                    raise ValueError("Use one tracked replacement interval per render")
-                tracker = Tracker(roi, masks[n], plates[n])
-        elif state not in plates:
-            key = "empty" if state == "hide" else "visible"
-            check(key in data, f"Missing {key} reference for {state}")
-            plates[state] = reference(data[key])
-        cues[n] = state
-    check(cues, "No events")
+    cues = {n: state for n, _, state in timeline}
     print(w, h, fps, "frame events", sorted(cues.items()))
+    states = set(cues.values())
+    empty = reference(data["empty"]) if states & {"hide", "replace"} else None
+    fixed = {"original": None}
+    if "hide" in states:
+        fixed["hide"] = FixedPatch(roi, alpha, empty)
+    if "show" in states:
+        fixed["show"] = FixedPatch(roi, alpha, reference(data["visible"]))
+    objects = {}
+    for action, section in (("insert", "insertion"), ("replace", "replacement")):
+        if action in states:
+            spec = data[section]
+            objects[action] = spec, prepare_object((w, h), roi, alpha, spec, config.parent)
+
+    def start(state, frame):
+        if state in fixed:
+            return fixed[state]
+        spec, prepared = objects[state]
+        result = compose(frame, roi, empty if state == "replace" else None,
+                         alpha, spec, config.parent, prepared=prepared)
+        if state == "insert":
+            return result
+        plate, mask = result
+        effect = Tracker if spec.get("track", False) else FixedPatch
+        return effect(roi, mask, plate)
+
     if plan:
+        for _, sec, state in timeline:
+            if state in objects:
+                start(state, reference(sec, full=True))
         return
     check_output(out)
     encode = media.encoder(16)
@@ -91,21 +110,15 @@ def render(config, out=None, plan=False, *, job=None):
                 sp.Popen(encode + [str(part)], stdin=sp.PIPE) as enc:
             try:
                 count = 0
-                plate = None
+                active = None
                 while buf := dec.stdout.read(size):
                     check(len(buf) == size, "Incomplete frame")
-                    if count in cues:
-                        blend = masks.get(count, alpha)
-                        plate = plates[count] if cues[count] in ("replace", "insert") else plates[cues[count]]
-                    if plate is not None:
+                    if count in cues or active is not None:
                         frame = np.frombuffer(buf, np.uint8).reshape(h, w, 3).copy()
-                        if isinstance(plate, Overlay):
-                            frame = plate.apply(frame)
-                        elif tracker is not None and plate is tracker.plate:
-                            frame = tracker.apply(frame)
-                        else:
-                            frame[roi] = cv2.blendLinear(plate, frame[roi], blend, 1-blend)
-                        buf = frame.tobytes()
+                        if count in cues:
+                            active = start(cues[count], frame)
+                        if active is not None:
+                            buf = active.apply(frame).tobytes()
                     enc.stdin.write(buf)
                     count += 1
                 enc.stdin.close()

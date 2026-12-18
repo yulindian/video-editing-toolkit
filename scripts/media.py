@@ -22,6 +22,23 @@ def unique_keys(pairs):
     return result
 
 
+def validate_object(spec, section):
+    check(isinstance(spec, dict), f"缺少 {section} 配置")
+    image = spec.get("image")
+    check(isinstance(image, str) and image.strip(), f"缺少 {section}.image 路径")
+    check(isinstance(spec.get("track", False), bool), f"{section}.track 必须为 true 或 false")
+    width = spec.get("width")
+    check(type(width) in (int, float, str) and 0 < float(width) <= 1,
+          f"{section}.width 必须大于 0 且不超过 1")
+    for key in ("anchor", "light"):
+        if key == "light" and key not in spec:
+            continue
+        coord = spec.get(key)
+        check(isinstance(coord, list) and len(coord) == 2 and
+              all(type(x) in (int, float, str) and 0 <= float(x) <= 1 for x in coord),
+              f"{section}.{key} 需要归一化坐标 [x,y]")
+
+
 def read_job(path, expected=None):
     data = json.loads(path.read_text(encoding="utf-8-sig"), parse_float=str,
                       object_pairs_hook=unique_keys)
@@ -53,15 +70,7 @@ def read_job(path, expected=None):
                 check("visible" in data, "show 需要 visible 有物参考帧")
             if value in ("replace", "insert"):
                 section = "replacement" if value == "replace" else "insertion"
-                spec = data.get(section)
-                check(isinstance(spec, dict), f"缺少 {section} 配置")
-                for key in ("image", "anchor", "width"):
-                    check(key in spec, f"缺少 {section}.{key}")
-                check(isinstance(spec.get("track", False), bool), "track 必须为 true 或 false")
-                check(0 < float(spec["width"]) <= 1, "width 必须大于 0 且不超过 1")
-                anchor = spec["anchor"]
-                check(isinstance(anchor, list) and len(anchor) == 2 and
-                      all(0 <= float(x) <= 1 for x in anchor), "anchor 需要归一化坐标 [x,y]")
+                validate_object(data.get(section), section)
     if kind == "events":
         check("duration" not in data, "duration 仅用于换背景样片")
     return data

@@ -11,3 +11,4 @@ __pycache__/
 *.webp
 *.json
 .env*
+/dist/

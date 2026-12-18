@@ -42,16 +42,8 @@ def direction(scene, roi, empty, mask, override=None, centre=None):
     return float(dx/norm), float(dy/norm), method, profile
 
 
-def compose(scene, roi, empty, mask, spec, folder):
-    insert = empty is None
-    centre = None
-    if insert:
-        empty = scene[roi]
-        ax, ay = map(float, spec['anchor'])
-        centre = (ax*scene.shape[1], ay*scene.shape[0])
-    dx, dy, method, profile = direction(scene, roi, empty, mask, spec.get('light'), centre)
-    print('key direction (right, down)', round(dx, 3), round(dy, 3), method,
-          'scene lights', profile['sources'])
+def prepare_object(size, roi, mask, spec, folder):
+    """Validate once and resize the reusable cutout before opening the encoder."""
     with Image.open(folder/spec['image']) as image:
         rgba = ImageOps.exif_transpose(image).convert('RGBA')
         bounds = rgba.getchannel('A').point(lambda a: 255 if a > 32 else 0).getbbox()
@@ -61,9 +53,9 @@ def compose(scene, roi, empty, mask, spec, folder):
     h, w = mask.shape
     # Anchor is the bottom centre in full-frame coordinates.
     ax, ay = map(float, spec['anchor'])
-    x = round(ax*scene.shape[1])-roi[1].start
-    y = round(ay*scene.shape[0])-roi[0].start
-    width = round(float(spec['width'])*scene.shape[1])
+    x = round(ax*size[0])-roi[1].start
+    y = round(ay*size[1])-roi[0].start
+    width = round(float(spec['width'])*size[0])
     height = round(width*rgba.height/rgba.width)
     left, top = x-width//2, y-height
     if min(width, height) < 3 or left < 0 or top < 0 or left+width > w or y > h:
@@ -72,7 +64,27 @@ def compose(scene, roi, empty, mask, spec, folder):
     area = np.s_[top:y, left:left+width]
     alpha = layer[:, :, 3:]/255
     if np.any((mask[area] < .98) & (alpha[:, :, 0] > .1)):
-        raise ValueError('Polygon would clip the replacement')
+        raise ValueError('选区边界会截断物品，请扩大 polygon 或调整 anchor 和 width')
+    return layer, area, x, y
+
+
+def compose(scene, roi, empty, mask, spec, folder, *, prepared=None):
+    insert = empty is None
+    centre = None
+    if insert:
+        empty = scene[roi]
+        ax, ay = map(float, spec['anchor'])
+        centre = (ax*scene.shape[1], ay*scene.shape[0])
+    dx, dy, method, profile = direction(scene, roi, empty, mask, spec.get('light'), centre)
+    print('key direction (right, down)', round(dx, 3), round(dy, 3), method,
+          'scene lights', profile['sources'])
+    if prepared is None:
+        prepared = prepare_object((scene.shape[1], scene.shape[0]), roi, mask, spec, folder)
+    layer, area, x, y = prepared
+    height, width = layer.shape[:2]
+    h, w = mask.shape
+    top, left = area[0].start, area[1].start
+    alpha = layer[:, :, 3:]/255
     yy, xx = np.indices((h, w), dtype='f')
     u, v = (xx-x)/width, (yy-y)/width
     def spot(a, b, sx, sy):
