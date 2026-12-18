@@ -2,6 +2,7 @@
 import cv2 as cv
 import numpy as np
 from PIL import Image, ImageOps
+from pathlib import Path
 
 from lighting import estimate
 
@@ -41,11 +42,26 @@ def direction(scene, roi, empty, mask, override=None):
     return float(dx/norm), float(dy/norm), method, profile
 
 
+# Contact centre as a fraction of the trimmed width, plus footprint scale.
+OBJECTS = {"apple": (.5, 1.), "mug": (.37, .78), "can": (.5, 1.15), "plant": (.5, 1.)}
+OBJECT_DIR = Path(__file__).resolve().parents[1]/"assets"/"objects"
+
+
+def object_asset(folder, name):
+    if not name.startswith("builtin:"):
+        return folder/name, .5, 1.
+    key = name.split(":", 1)[1]
+    if key not in OBJECTS:
+        raise ValueError("Unknown object. Choose " + ", ".join(OBJECTS))
+    return OBJECT_DIR/(key+".webp"), *OBJECTS[key]
+
+
 def compose(scene, roi, empty, mask, spec, folder):
     dx, dy, method, profile = direction(scene, roi, empty, mask, spec.get('light'))
     print('key direction (right, down)', round(dx, 3), round(dy, 3), method,
           'scene lights', profile['sources'])
-    with Image.open(folder/spec['image']) as image:
+    path, foot, footprint = object_asset(folder, spec['image'])
+    with Image.open(path) as image:
         rgba = ImageOps.exif_transpose(image).convert('RGBA')
         bounds = rgba.getchannel('A').point(lambda a: 255 if a > 32 else 0).getbbox()
         if not bounds or rgba.getchannel('A').getextrema()[0] == 255:
@@ -58,7 +74,7 @@ def compose(scene, roi, empty, mask, spec, folder):
     y = round(ay*scene.shape[0])-roi[0].start
     width = round(float(spec['width'])*scene.shape[1])
     height = round(width*rgba.height/rgba.width)
-    left, top = x-width//2, y-height
+    left, top = x-round(width*foot), y-height
     if min(width, height) < 3 or left < 0 or top < 0 or left+width > w or y > h:
         raise ValueError('Expand polygon or adjust anchor and width')
     layer = np.asarray(rgba.resize((width, height), Image.Resampling.LANCZOS), dtype='f')
@@ -78,7 +94,7 @@ def compose(scene, roi, empty, mask, spec, folder):
     cast = cv.warpAffine(alpha, projection, (w, h))
     def blur(k):
         return cv.GaussianBlur(cast, (0, 0), max(.6, width*k))
-    contact = .66*spot(0, -.035, .32, .126)+.17*spot(0, 0, .24, .039)
+    contact = .66*spot(0, -.035, .32*footprint, .126)+.17*spot(0, 0, .24*footprint, .039)
     strength = .2 if method == 'diffuse' else .42
     shading = (1-contact)*(1-strength*(.74*blur(.035)+.26*blur(.09)))
     surface = empty*shading[:, :, None]
@@ -86,7 +102,7 @@ def compose(scene, roi, empty, mask, spec, folder):
     rgb = layer[:, :, :3]
     tint = rgb[alpha[:, :, 0] > .5].mean(0) if alpha.max() > .5 else rgb.mean((0, 1))
     surface += spot(0, -.02, .41, .21)[:, :, None]*(tint-tint.mean())*.085
-    px, py = u[area]*2, (v[area]*width/height+.5)*2
+    px, py = (u[area]+foot-.5)*2, (v[area]*width/height+.5)*2
     facing = np.clip(px*dx+py*dy, -1, 1)
     exposure = np.clip(np.median(empty)/154, .65, 1.12)
     gain = exposure*(.95+.15*facing-.37*np.maximum(py, 0)**1.6)

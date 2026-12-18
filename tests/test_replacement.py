@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from replacement import compose, direction, Tracker
+from replacement import compose, direction, Tracker, object_asset
 
 
 class ReplacementTests(unittest.TestCase):
@@ -42,6 +42,16 @@ class ReplacementTests(unittest.TestCase):
             spec['width'] = 1
             with self.assertRaises(ValueError):
                 compose(self.scene, self.roi, self.empty, self.mask, spec, Path(name))
+
+    def test_builtin_objects(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("apple", "mug", "can", "plant"):
+                spec = dict(image="builtin:"+name, width=.22, anchor=[.5, .75])
+                plate, mask = compose(self.scene, self.roi, self.empty, self.mask, spec, Path(folder))
+                self.assertGreater(mask[108, 100], .9)
+                self.assertFalse(np.array_equal(plate, self.empty))
+            with self.assertRaises(ValueError):
+                object_asset(Path(folder), "builtin:unknown")
 
     def test_tracking(self):
         texture = np.random.default_rng(13).integers(0, 255, self.scene.shape, dtype=np.uint8)
