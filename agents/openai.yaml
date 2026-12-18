@@ -1,4 +1,4 @@
 interface:
-  display_name: "口播背景切换"
-  short_description: "单图或分段替换口播背景，逐图判断光源并跟随人物轮廓匹配光影"
-  default_prompt: "用 $talking-head-backgrounds 替换口播背景，按每张图匹配光影，保留原声。"
+  display_name: "视频换背景与物品显隐"
+  short_description: "逐图匹配人物光影并切换背景，或让固定机位下的指定物品按时消失和出现"
+  default_prompt: "用 $talking-head-backgrounds 让桌上的物品在第 5 秒消失，第 7 秒重新出现，保留原声。"
