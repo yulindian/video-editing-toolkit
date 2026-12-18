@@ -6,9 +6,10 @@ from PIL import Image, ImageOps
 from lighting import estimate
 
 
-def direction(scene, roi, empty, mask, override=None):
+def direction(scene, roi, empty, mask, override=None, centre=None):
     """Infer the key from a neutral darkening beside the object, then scene peaks."""
     profile = estimate(scene)
+    cx, cy = centre or (roi[1].start+mask.shape[1]/2, roi[0].start+mask.shape[0]/2)
     crop = scene[roi].astype('f')
     base = empty.astype('f')
     delta = np.linalg.norm(crop-base, axis=2)
@@ -23,8 +24,8 @@ def direction(scene, roi, empty, mask, override=None):
         x, y = map(float, override)
         if not (0 <= x <= 1 and 0 <= y <= 1):
             raise ValueError('light must be a normalized position')
-        dx = x*scene.shape[1]-roi[1].start-mask.shape[1]/2
-        dy = y*scene.shape[0]-roi[0].start-mask.shape[0]/2
+        dx = x*scene.shape[1]-cx
+        dy = y*scene.shape[0]-cy
         method = 'manual'
     elif dark.sum() > max(12, .005*valid.sum()) and body.sum() > .02*valid.sum():
         dy, dx = np.mean(np.where(body), axis=1)-np.mean(np.where(dark), axis=1)
@@ -33,8 +34,8 @@ def direction(scene, roi, empty, mask, override=None):
     if method == 'diffuse':
         dx = dy = 0.
         for x, y, _, power in profile['sources']:
-            dx += power*(x*scene.shape[1]-roi[1].start-mask.shape[1]/2)
-            dy += power*(y*scene.shape[0]-roi[0].start-mask.shape[0]/2)
+            dx += power*(x*scene.shape[1]-cx)
+            dy += power*(y*scene.shape[0]-cy)
         if np.hypot(dx, dy) > 1:
             method = 'highlights'
     norm = max(1., np.hypot(dx, dy))
@@ -42,7 +43,13 @@ def direction(scene, roi, empty, mask, override=None):
 
 
 def compose(scene, roi, empty, mask, spec, folder):
-    dx, dy, method, profile = direction(scene, roi, empty, mask, spec.get('light'))
+    insert = empty is None
+    centre = None
+    if insert:
+        empty = scene[roi]
+        ax, ay = map(float, spec['anchor'])
+        centre = (ax*scene.shape[1], ay*scene.shape[0])
+    dx, dy, method, profile = direction(scene, roi, empty, mask, spec.get('light'), centre)
     print('key direction (right, down)', round(dx, 3), round(dy, 3), method,
           'scene lights', profile['sources'])
     with Image.open(folder/spec['image']) as image:
@@ -81,11 +88,11 @@ def compose(scene, roi, empty, mask, spec, folder):
     contact = .66*spot(0, -.035, .32, .126)+.17*spot(0, 0, .24, .039)
     strength = .2 if method == 'diffuse' else .42
     shading = (1-contact)*(1-strength*(.74*blur(.035)+.26*blur(.09)))
-    surface = empty*shading[:, :, None]
+
     # A slight local colour bounce around the point of contact.
     rgb = layer[:, :, :3]
     tint = rgb[alpha[:, :, 0] > .5].mean(0) if alpha.max() > .5 else rgb.mean((0, 1))
-    surface += spot(0, -.02, .41, .21)[:, :, None]*(tint-tint.mean())*.085
+    bounce = spot(0, -.02, .41, .21)[:, :, None]*(tint-tint.mean())*.085
     px, py = u[area]*2, (v[area]*width/height+.5)*2
     facing = np.clip(px*dx+py*dy, -1, 1)
     exposure = np.clip(np.median(empty)/154, .65, 1.12)
@@ -100,7 +107,16 @@ def compose(scene, roi, empty, mask, spec, folder):
         color += rim[:, :, None]*power*(hue*.08+(hue-hue.mean())*.21)
     soft = max(.5, width*.0027)
     a = cv.GaussianBlur(alpha, (0, 0), soft)[:, :, None]
-    surface[area] = surface[area]*(1-a)+cv.GaussianBlur(color*alpha, (0, 0), soft)
+    paint = cv.GaussianBlur(color*alpha, (0, 0), soft)
+    if insert:
+        # Preserve the live video under partially transparent pixels and shadows.
+        transmission = shading.copy()
+        transmission[area] *= 1-a[:, :, 0]
+        bounce[area] = bounce[area]*(1-a)+paint
+        return Overlay(roi, mask, (1-transmission)*mask, bounce*mask[:, :, None],
+                       spec.get('track', False))
+    surface = empty*shading[:, :, None]+bounce
+    surface[area] = surface[area]*(1-a)+paint
     # Leave live texture outside the original silhouette and its replacement.
     diff = np.linalg.norm(scene[roi].astype('f')-empty, axis=2)
     repair = ((diff > 32) & (mask > .96)).astype('uint8')
@@ -115,16 +131,15 @@ def compose(scene, roi, empty, mask, spec, folder):
     return surface.clip(0, 255).astype('uint8'), mask*cover
 
 
-class Tracker:
+class Motion:
     """Track a rigid patch across adjacent frames. Stop on insufficient evidence."""
-    def __init__(self, roi, alpha, plate):
+    def __init__(self, roi, alpha):
         self.roi = roi
         self.alpha = alpha
-        self.plate = plate
         self.previous = None
         self.transform = np.eye(3)
 
-    def apply(self, frame):
+    def motion(self, frame):
         gray = cv.cvtColor(frame, cv.COLOR_RGB2GRAY)
         h, w = gray.shape
         def warp(image):
@@ -146,6 +161,17 @@ class Tracker:
                 raise ValueError('Unstable tracking, split the shot')
             self.transform = np.vstack((step, [0, 0, 1])) @ self.transform
         self.previous = gray
+        return warp
+
+
+class Tracker(Motion):
+    def __init__(self, roi, alpha, plate):
+        super().__init__(roi, alpha)
+        self.plate = plate
+
+    def apply(self, frame):
+        h, w = frame.shape[:2]
+        warp = self.motion(frame)
         a = warp(self.alpha)
         plate = warp(self.plate)
         # Estimate local exposure change on the transition band, excluding the object.
@@ -159,3 +185,20 @@ class Tracker:
             correction = smooth(diff*ring[:, :, None])/(smooth(ring)[:, :, None]+.008)
             plate = cv.add(plate, cv.resize(correction, (w, h)), dtype=cv.CV_8U)
         return cv.blendLinear(plate, frame, a, 1-a)
+
+
+class Overlay:
+    def __init__(self, roi, mask, opacity, color, track):
+        self.roi = roi
+        self.opacity = opacity.astype('f')
+        self.color = color.astype('f')
+        self.tracker = Motion(roi, mask) if track else None
+
+    def apply(self, frame):
+        if self.tracker:
+            warp = self.tracker.motion(frame)
+            alpha, rgb, target = warp(self.opacity), warp(self.color), frame
+        else:
+            alpha, rgb, target = self.opacity, self.color, frame[self.roi]
+        target[:] = np.clip(target*(1-alpha[:, :, None])+rgb, 0, 255)
+        return frame

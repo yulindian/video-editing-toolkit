@@ -72,3 +72,27 @@ class JobTests(unittest.TestCase):
                                    "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
             reds = raw[(56*160+80)*3::160*120*3]
             self.assertEqual([i for i, c in enumerate(reds) if c > 165], [2,3,4,5])
+
+    def test_insert_without_clean_plate(self):
+        with TemporaryDirectory() as name:
+            folder = Path(name)
+            sp.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                    "color=c=gray:s=160x120:d=1:r=10", "-c:v", "libx264",
+                    str(folder/"input.mp4")], check=True)
+            item = Image.new("RGBA", (32, 32))
+            item.paste((250, 0, 0, 255), (2, 2, 30, 30))
+            item.save(folder/"asset.png")
+            config = folder/"job.json"
+            data = dict(video="input.mp4", polygon=[[0,0],[1,0],[1,1],[0,1]],
+                        events=[[.2, "insert"], [.6, "original"], [.8, "insert"]])
+            config.write_text(json.dumps(data), encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "insertion"):
+                read_job(config)
+            data["insertion"] = dict(image="asset.png", width=.2, anchor=[.5,.6])
+            config.write_text(json.dumps(data), encoding="utf8")
+            result = folder/"insert.mp4"
+            execute(config, result)
+            raw = sp.check_output(["ffmpeg", "-v", "error", "-i", str(result),
+                                   "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+            reds = raw[(56*160+80)*3::160*120*3]
+            self.assertEqual([i for i, c in enumerate(reds) if c > 165], [2,3,4,5,8,9])

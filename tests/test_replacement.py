@@ -52,3 +52,22 @@ class ReplacementTests(unittest.TestCase):
         moved = tracker.apply(np.roll(texture, 7, axis=1))
         self.assertEqual(moved[80, 125].max(), 0)
         self.assertEqual(moved[80, 102].min(), 150)
+
+    def test_live_insert(self):
+        with tempfile.TemporaryDirectory() as name:
+            img = Image.new("RGBA", (80, 80))
+            ImageDraw.Draw(img).ellipse((0, 0, 79, 79), fill=(220, 40, 40, 255))
+            img.save(Path(name)/"item.png")
+            spec = dict(image="item.png", width=.26, anchor=[.5, 2/3], light=[.9,.1])
+            overlay = compose(self.scene, self.roi, None, self.mask, spec, Path(name))
+            first = overlay.apply(self.scene.copy())
+            second = overlay.apply(self.scene.copy()+50)
+            self.assertGreater(second[121, 120, 0], first[121, 120, 0])
+            self.assertLess(second[121, 120, 0], 200)
+            self.assertEqual(second[0,0,0], 200)
+            spec["track"] = True
+            overlay = compose(self.scene, self.roi, None, self.mask, spec, Path(name))
+            texture = np.random.default_rng(12).integers(0, 255, self.scene.shape, dtype=np.uint8)
+            initial = overlay.apply(texture.copy())
+            moved = overlay.apply(np.roll(texture, 6, axis=1))
+            np.testing.assert_allclose(initial[91, 120], moved[91, 126], atol=3)

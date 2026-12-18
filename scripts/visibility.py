@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-from replacement import Tracker, compose
+from replacement import Tracker, Overlay, compose
 from media import FF, Media, check, check_output, read_job
 
 
@@ -63,7 +63,10 @@ def render(config, out=None, plan=False, *, job=None):
     tracker = None
     masks = {}
     for n, sec, state in timeline:
-        if state == "replace":
+        if state == "insert":
+            plates[n] = compose(reference(sec, full=True), roi, None, alpha,
+                                data["insertion"], config.parent)
+        elif state == "replace":
             spec = data["replacement"]
             plates[n], masks[n] = compose(reference(sec, full=True), roi, reference(data["empty"]),
                                 alpha, spec, config.parent)
@@ -93,10 +96,12 @@ def render(config, out=None, plan=False, *, job=None):
                     check(len(buf) == size, "Incomplete frame")
                     if count in cues:
                         blend = masks.get(count, alpha)
-                        plate = plates[count] if cues[count] == "replace" else plates[cues[count]]
+                        plate = plates[count] if cues[count] in ("replace", "insert") else plates[cues[count]]
                     if plate is not None:
                         frame = np.frombuffer(buf, np.uint8).reshape(h, w, 3).copy()
-                        if tracker is not None and plate is tracker.plate:
+                        if isinstance(plate, Overlay):
+                            frame = plate.apply(frame)
+                        elif tracker is not None and plate is tracker.plate:
                             frame = tracker.apply(frame)
                         else:
                             frame[roi] = cv2.blendLinear(plate, frame[roi], blend, 1-blend)

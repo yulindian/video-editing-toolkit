@@ -45,17 +45,18 @@ def read_job(path, expected=None):
             if value != "original" and not str(value).startswith("builtin:"):
                 check(str(value) in data.get("images", {}), f"images 缺少编号 {value}")
         else:
-            check(value in ("original", "show", "hide", "replace"), f"events[{i}] 未知操作 {value}")
+            check(value in ("original", "show", "hide", "replace", "insert"), f"events[{i}] 未知操作 {value}")
             check("polygon" in data, "缺少 polygon 选区")
             if value in ("hide", "replace"):
                 check("empty" in data, f"{value} 需要 empty 空景")
             if value == "show":
                 check("visible" in data, "show 需要 visible 有物参考帧")
-            if value == "replace":
-                spec = data.get("replacement")
-                check(isinstance(spec, dict), "缺少 replacement 配置")
+            if value in ("replace", "insert"):
+                section = "replacement" if value == "replace" else "insertion"
+                spec = data.get(section)
+                check(isinstance(spec, dict), f"缺少 {section} 配置")
                 for key in ("image", "anchor", "width"):
-                    check(key in spec, f"缺少 replacement.{key}")
+                    check(key in spec, f"缺少 {section}.{key}")
                 check(isinstance(spec.get("track", False), bool), "track 必须为 true 或 false")
                 check(0 < float(spec["width"]) <= 1, "width 必须大于 0 且不超过 1")
                 anchor = spec["anchor"]
