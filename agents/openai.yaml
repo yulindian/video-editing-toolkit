@@ -1,4 +1,4 @@
 interface:
-  display_name: "视频局部编辑工具箱"
+  display_name: "视频局部编辑工具箱 · Video Editing Toolkit"
   short_description: "切换背景、控制物品显隐或替换物品，自动判断光源并匹配光影和投影"
-  default_prompt: "用 $talking-head-backgrounds 在第 3 秒把桌上的鼠标换成同角度拍摄的苹果，先判断光源，自动匹配光影和阴影，保留原声。"
+  default_prompt: "用 $video-editing-toolkit 在第 3 秒把桌上的鼠标换成同角度拍摄的苹果，先判断光源，自动匹配光影和阴影，保留原声。"

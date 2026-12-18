@@ -1,6 +1,6 @@
 ---
-name: talking-head-backgrounds
-description: 视频局部编辑工具箱。视频物品替换、商品替换、自动判断光源并匹配物体光影与阴影、视频换背景、六张内置背景试用、按秒切图、逐图匹配人物光影，或让固定机位视频中的指定内容按时间消失与出现。用于单图和多图背景切换、局部消除、隐藏桌面物品、恢复原画面、让静止物品出现或反复显隐。仅做全屏幻灯片时不用。
+name: video-editing-toolkit
+description: 视频局部编辑工具箱（Video Editing Toolkit）。视频物品替换、商品替换、自动判断光源并匹配物体光影与阴影、视频换背景、六张内置背景试用、按秒切图、逐图匹配人物光影，或让固定机位视频中的指定内容按时间消失与出现。用于单图和多图背景切换、局部消除、隐藏桌面物品、恢复原画面、让静止物品出现或反复显隐。仅做全屏幻灯片时不用。
 ---
 
 把用户的自然语言转换成项目目录里的 UTF-8 JSON，直接处理本地素材。保留源文件和上次的配置、输出。只做方案咨询时直接回答。素材缺失时说明缺哪一项。用户不需要自己写配置。
@@ -49,7 +49,7 @@ python -X utf8 $script 场景-v1.json --plan
 python -X utf8 $script 场景-v1.json 成片-v1.mp4
 ~~~
 
-使用 Python 3.11+、Pillow、numpy、opencv-python、onnxruntime 和 PATH 中的 ffmpeg/ffprobe。模型位置为 ~/.cache/talking-head-backgrounds/rvm.onnx。缺失时运行 python scripts/fetch_model.py 从 https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx 获取至新文件，按脚本 SHA256 校验后使用。全程本地推理。首次运行保留同目录 mask-*.mkv，续改同一视频用同目录新配置复用蒙版。缓存包含人像轮廓，交付时标明所在目录。
+使用 Python 3.11+、Pillow、numpy、opencv-python、onnxruntime 和 PATH 中的 ffmpeg/ffprobe。模型位置为 ~/.cache/video-editing-toolkit/rvm.onnx。缺失时运行 python scripts/fetch_model.py 从 https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx 获取至新文件，按脚本 SHA256 校验后使用。全程本地推理。首次运行保留同目录 mask-*.mkv，续改同一视频用同目录新配置复用蒙版。缓存包含人像轮廓，交付时标明所在目录。
 
 适用普通 SDR 真人口播、静态不透明背景图。图片等比居中裁满，检查关键内容是否裁掉。默认以平均帧率转恒定帧率，手机可变帧率素材按标称帧率在配置设 fps（如 "30000/1001"）。切点取不早于指定时间的第一帧。保留首条音轨，AAC 直拷，其他转 AAC。HDR 先做正确色彩转换的工作副本。
 

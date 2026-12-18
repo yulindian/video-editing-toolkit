@@ -1,6 +1,6 @@
-# 视频局部编辑工具箱
+# 视频局部编辑工具箱 · Video Editing Toolkit
 
-沿用原调用名 `$talking-head-backgrounds`，已安装的用户无需改目录。
+在 Codex 中使用 `$video-editing-toolkit` 调用。升级旧版时，请将技能安装目录改名为 `video-editing-toolkit`，并更新本地调用指令。
 
 支持三种视频编辑操作。可以直接对 Codex 描述需求，也可以在本机运行 Python 脚本。
 
@@ -16,8 +16,8 @@
 需要 Python 3.11+，以及可从终端调用的 ffmpeg 和 ffprobe（需支持 libx264 和 FFV1）。建议在独立 Python 虚拟环境中安装。
 
 ~~~sh
-git clone https://github.com/yulindian/talking-head-backgrounds.git
-cd talking-head-backgrounds
+git clone https://github.com/yulindian/video-editing-toolkit.git
+cd video-editing-toolkit
 python -m pip install -r requirements.txt
 ~~~
 
@@ -27,11 +27,11 @@ python -m pip install -r requirements.txt
 python scripts/fetch_model.py
 ~~~
 
-作为 Codex Skill 使用时，把仓库克隆到 ~/.codex/skills/talking-head-backgrounds，按需安装依赖后，在新对话中调用。
+作为 Codex Skill 使用时，把仓库克隆到 ~/.codex/skills/video-editing-toolkit，按需安装依赖后，在新对话中调用。
 
-> 用 $talking-head-backgrounds 把口播换成书房背景，6 秒切到窗边，12 秒切回书房。按每张图匹配光影。
+> 用 $video-editing-toolkit 把口播换成书房背景，6 秒切到窗边，12 秒切回书房。按每张图匹配光影。
 
-> 用 $talking-head-backgrounds 让桌上的杯子在第 5 秒消失，7 秒恢复。
+> 用 $video-editing-toolkit 让桌上的杯子在第 5 秒消失，7 秒恢复。
 
 ## 1. 换背景
 

@@ -7,7 +7,7 @@ from lighting import Lighting, estimate
 import numpy as np
 from PIL import Image, ImageOps
 
-MODEL = Path.home()/".cache/talking-head-backgrounds/rvm.onnx"
+MODEL = Path.home()/".cache/video-editing-toolkit/rvm.onnx"
 SHA = "88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828"
 FF = ["ffmpeg","-v","error","-nostdin","-n"]
 
