@@ -1,4 +1,4 @@
 interface:
-  display_name: "视频换背景与物品显隐"
-  short_description: "逐图匹配人物光影并切换背景，或让固定机位下的指定物品按时消失和出现"
-  default_prompt: "用 $talking-head-backgrounds 让桌上的物品在第 5 秒消失，第 7 秒重新出现，保留原声。"
+  display_name: "视频换背景、物品显隐与替换"
+  short_description: "切换背景、控制物品显隐或替换物品，自动判断光源并匹配光影和投影"
+  default_prompt: "用 $talking-head-backgrounds 在第 3 秒把桌上的鼠标换成苹果，先判断光源，自动匹配光影和阴影，保留原声。"

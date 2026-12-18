@@ -11,6 +11,8 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
+from replacement import Tracker, compose
+
 FF = ["ffmpeg", "-v", "error", "-nostdin", "-n"]
 
 
@@ -67,7 +69,7 @@ def render(config, out=None, plan=False):
               f"Time outside video: {t}")
         return math.ceil(t * fps)
 
-    def reference(value):
+    def reference(value, full=False):
         if isinstance(value, dict):
             with Image.open(config.parent / value["image"]) as im:
                 plate = ImageOps.exif_transpose(im).convert("RGB")
@@ -77,15 +79,26 @@ def render(config, out=None, plan=False):
         buf = sp.check_output(decode + ["-vf", filters + f",select=eq(n\\,{n})",
                                         "-frames:v", "1"] + raw)
         check(len(buf) == size, f"No reference frame at {value}")
-        return np.frombuffer(buf, np.uint8).reshape(h, w, 3)[roi].copy()
+        frame = np.frombuffer(buf, np.uint8).reshape(h, w, 3)
+        return frame if full else frame[roi].copy()
 
     plates = {"original": None}
     cues = {}
+    tracker = None
+    masks = {}
     for sec, state in data["events"]:
         n = frame_number(sec)
         check(n not in cues, "Events collide on the same frame")
-        check(state in ("hide", "show", "original"), f"Unknown state: {state}")
-        if state not in plates:
+        check(state in ("hide", "show", "original", "replace"), f"Unknown state: {state}")
+        if state == "replace":
+            spec = data["replacement"]
+            plates[n], masks[n] = compose(reference(sec, full=True), roi, reference(data["empty"]),
+                                alpha, spec, config.parent)
+            if spec.get("track", False):
+                if tracker is not None:
+                    raise ValueError("Use one tracked replacement interval per render")
+                tracker = Tracker(roi, masks[n], plates[n])
+        elif state not in plates:
             key = "empty" if state == "hide" else "visible"
             check(key in data, f"Missing {key} reference for {state}")
             plates[state] = reference(data[key])
@@ -110,10 +123,14 @@ def render(config, out=None, plan=False):
                 while buf := dec.stdout.read(size):
                     check(len(buf) == size, "Incomplete frame")
                     if count in cues:
-                        plate = plates[cues[count]]
+                        blend = masks.get(count, alpha)
+                        plate = plates[count] if cues[count] == "replace" else plates[cues[count]]
                     if plate is not None:
                         frame = np.frombuffer(buf, np.uint8).reshape(h, w, 3).copy()
-                        frame[roi] = cv2.blendLinear(plate, frame[roi], alpha, 1-alpha)
+                        if tracker is not None and plate is tracker.plate:
+                            frame = tracker.apply(frame)
+                        else:
+                            frame[roi] = cv2.blendLinear(plate, frame[roi], blend, 1-blend)
                         buf = frame.tobytes()
                     enc.stdin.write(buf)
                     count += 1
